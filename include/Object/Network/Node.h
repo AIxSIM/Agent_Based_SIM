@@ -39,9 +39,7 @@ public:
         return myIntersectionType;
     }
 
-	TrafficSignal* getMyTrafficSignal() {
-		return myTrafficSignal;
-	}
+	TrafficSignal* getMyTrafficSignal();
 
 	void setMyTrafficSignal(TrafficSignal* ts) {
 		myTrafficSignal=ts;
@@ -58,6 +56,9 @@ public:
 
 	// @brief: insert Connection instance to myUnorderedConnectionList
 	void addConnection(Connection* connection);
+	// @brief: remove the exact Connection instance from myUnorderedConnectionList
+	bool removeConnection(Connection* connection);
+	bool hasConnection(Connection* connection) const;
 	// @brief: search the connection that satisfying a given condition
 	Connection* findConnection(Link* fromLink, Link* toLink, int fromLane, int toLane);
 	// @brief: record the pair <the order of Connection, Connection itself)
@@ -87,6 +88,18 @@ public:
 		return myMapOrderConnection;
 	}
 
+	bool isTrafficSignalUseFlag() const {
+		return myTrafficSignalUseFlag;
+	}
+
+	void setTrafficSignalUseFlag(bool flag) {
+		myTrafficSignalUseFlag = flag;
+	}
+
+	bool isHaveTrafficSignal() const {
+		return myTrafficSignal != nullptr;
+	}
+
 private:
 
 	ID myID;
@@ -102,6 +115,8 @@ private:
 	TrafficSignal* myTrafficSignal=nullptr;
 	std::vector<Connection*> myOrderedConnectionList; // connectionArray[x]'s signal state is assigned the (x)th character of the node's signal state
 	std::map<int,Connection*> myMapOrderConnection;
+
+	bool myTrafficSignalUseFlag=true;
 
 
 };

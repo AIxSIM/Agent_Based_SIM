@@ -9,11 +9,17 @@
 #define OBJECTT_EDGE_H_
 
 #include <utils/config.h>
+#include <memory>
+#include <cstdint>
 #include <list>
 #include <map>
 #include <set>
 
 
+
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+namespace SALT { namespace tier1 { struct Access; } }
+#endif
 namespace SALT{
 class Node;
 class Connection;
@@ -21,6 +27,10 @@ class CellInterface;
 class VehicleInterface;
 
 class Link {
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+    friend struct SALT::tier1::Access;
+#endif
+
 public:
 	Link();
 	Link(Node* _fromNode, Node* _toNode);
@@ -32,6 +42,8 @@ public:
 	virtual ~Link();
 
 	void addNextLink(Link* _link, Connection* _connection);
+	bool removeNextLink(Link* _link, Connection* _connection);
+	bool hasNextConnection(Link* _link, Connection* _connection) const;
     std::vector<Link*> getNextLinks();
 	void addCell(int sectionIdx,int lane, CellInterface* _cell);
 
@@ -49,6 +61,7 @@ public:
 	TrafficSignalState getTrafficSignalState(Link* nextLink);
 	Connection* getAnyConnectionTo(Link* nextLink);
 	Connection* getConnectionTo(Link* nextLink, int fromLane);
+	Connection* getFirstConnectionTo(Link* nextLink) const;
 	bool canReach(Link* nextLink);
 
 	string getStatusString();
@@ -107,9 +120,17 @@ public:
 	// passing information
 	void recordVehicleEntering(VehicleInterface* veh,SALTTime tEnter);
 	void recordVehicleLeaving(VehicleInterface* veh,SALTTime tLeave);
+	void eraseVehiclePassingInfoForVirtualTransit(VehicleInterface* veh);
 	void clearVehiclePassingInfo(SALTTime currentStep, int periodLength);
 
 
+    struct TraversalSnapshot { uint64_t count=0, seconds=0; };
+    void enableLinkTraversal(SALTTime begin,SALTTime end,int period);
+    bool linkTraversalEnabled() const { return bool(myLinkTraversal); }
+    void addLinkTraversal(SALTTime exit,uint64_t seconds);
+    TraversalSnapshot snapshotLinkTraversal(SALTTime start,SALTTime end) const;
+    void commitLinkTraversalWindow(SALTTime start,SALTTime end);
+    bool hasPendingLinkTraversal() const;
 	void computePeriodicValue();
 	void computePeriodicValueV3(SALTTime currentStep, int periodLength);
 	void computeSpeed();
@@ -153,7 +174,18 @@ public:
 		this->myAverageWaitingTime = myAverageWaitingTime;
 	}
 
-	float getSumPassingCount() const {
+	unsigned long long getOutputPassedCount() const { return myPassedP + myPassedA - myPassedJ; }
+    unsigned long long getPassedP() const { return myPassedP; }
+    unsigned long long getPassedA() const { return myPassedA; }
+    unsigned long long getPassedJ() const { return myPassedJ; }
+    int getPassedLaneCount() const {
+#ifdef EXCLUDE_LEFT_TURN
+        return myNumLanes - 1;
+#else
+        return myNumLanes;
+#endif
+    }
+    float getSumPassingCount() const {
 		return mySumPassed;
 	}
 
@@ -256,11 +288,21 @@ private:
 
 	// map[veh id] =  <entered time, leaved time>
 	map<string, tuple<SALTTime,SALTTime>> myVehiclePassingInfo;
+    using LinkPassingRecord = std::pair<const std::string, tuple<SALTTime,SALTTime>>;
+    std::list<LinkPassingRecord> myCompletedPassingInfo;
+
 
 
 //	list<VehicleInterface*> myOnVehicleList;
 
 	// traffic state measure
+	unsigned long long myPassedP=0, myPassedA=0, myPassedJ=0;
+    struct TraversalAggregate {
+        SALTTime begin=0,end=0,next=0,bucket=-1;
+        int period=0;
+        uint64_t count=0,seconds=0;
+    };
+    std::unique_ptr<TraversalAggregate> myLinkTraversal;
 	float mySumPassed=0.0f;
 	float myAverageSpeed= -1.0f;
 	float myAverageDensity = 0.0f;

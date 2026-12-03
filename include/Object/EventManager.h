@@ -8,6 +8,10 @@
 #ifndef EVENTMANAGER_H_
 #define EVENTMANAGER_H_
 
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+namespace SALT { namespace tier1 { struct IntegrationAccess; } }
+#endif
+
 #include <utils/config.h>
 
 #include "include/SimScenarioInfo.h"
@@ -15,6 +19,7 @@
 #include <iostream>
 #include <vector>
 #include <queue>
+#include <set>
 
 
 namespace SALT{
@@ -22,6 +27,9 @@ namespace SALT{
 class EventInterface;
 
 class EventManager {
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+    friend struct SALT::tier1::IntegrationAccess;
+#endif
 private:
     static EventManager* instance;
     EventManager();
@@ -35,6 +43,7 @@ public:
 	virtual ~EventManager();
 
     Result build(SimScenarioInfo* scenario);
+    void clear();
 
     // virtual void registerEvent(EventAttribute_LinkAccessControl* action, SALTTime scheduledTime);
     Result registerEvent(EventInterface* action, SALTTime scheduledTime, EventHandleMode _mode);
@@ -47,6 +56,9 @@ public:
     // Result checkScheduledTime(SALTTime scheduledTime);
 
     Result handle(SALTTime currentTime);
+
+    bool isRoutingTableDirty() const { return myRoutingTableDirty; }
+    void clearRoutingTableDirty() { myRoutingTableDirty = false; }
 
     bool isEmpty();
 
@@ -72,14 +84,24 @@ private:
 	// std::vector<Event> myEvents;
     // std::map<SALTTime, std::vector<EventInterface *> > myEvents;
     std::map<SALTTime, std::deque<std::pair<EventHandleMode, EventInterface *>>> myEvents;
+    std::map<std::string, EventInterface*> myEventRegistry;
+    std::set<std::string> myActiveEventIDs;
     std::map<std::string, std::pair<SALTTime, SALTTime>> myEventDurations;
     std::map<std::string, std::vector<std::tuple<std::string, SALTTime, SALTTime>>> myEventIntersections;
     SALTTime currentTime;
     SALTTime simBeginTime;
     SALTTime simEndTime;
+    bool myRoutingTableDirty = false;
 
     std::map<std::string, std::vector<std::string>> _findEventIntersection();
     Result _registerEventIntersection();
+    bool hasScheduledAction(SALTTime _scheduledTime,
+                            EventHandleMode _mode,
+                            const std::string& _eventID) const;
+    void updateActiveEventSet(EventHandleMode _mode,
+                              const std::string& _eventID,
+                              SALTTime _currentTime);
+    Result recomputeEffectiveLinkStates(SALTTime _currentTime);
 
     // core function
     Result _build(string const& _event_file, string const& _input_type="SALT");

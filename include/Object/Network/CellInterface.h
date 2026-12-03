@@ -1,3 +1,4 @@
+#include <stdexcept>
 /*
  * CellInterface.h
  *
@@ -7,6 +8,10 @@
 
 #ifndef CELLINTERFACE_H_
 #define CELLINTERFACE_H_
+
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+namespace SALT { namespace tier1 { struct IntegrationAccess; } }
+#endif
 
 #include <utils/config.h>
 #include <list>
@@ -23,8 +28,22 @@ class Link;
 class VehicleInterface;
 class SectionInterface;
 
+enum class VirtualTransitRemovalResult {
+	REMOVED_RUNNING,
+	REMOVED_WAITING,
+	REMOVED_RECEIVING,
+	NOT_FOUND,
+	INVALID_VEHICLE,
+	DUPLICATE_OCCUPANCY,
+	PENDING_NOT_ELIGIBLE,
+	ACCOUNTING_FAILURE
+};
+
 
 class CellInterface {
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+    friend struct SALT::tier1::IntegrationAccess;
+#endif
 public:
 	CellInterface(Link* _link,  int _len, int _row, int _col, bool _myExceptionFlag=false, Length _vehLen=5.0f);
 	virtual ~CellInterface();
@@ -85,6 +104,11 @@ public:
 	// t : the time when the vehicle starts to wait
 	virtual Result insertWaitingQ(VehicleInterface* v, SALTTime t, bool insertToBack=true)=0;
 
+	VirtualTransitRemovalResult removeVehicleForVirtualTransit(
+			VehicleInterface* veh, SALTTime currentTime);
+	Result insertVehicleAfterVirtualTransit(
+			VehicleInterface* veh, SALTTime currentTime);
+
 
 
 
@@ -126,6 +150,7 @@ public:
 	TrafficSignalState getTrafficSignalState(CellInterface* nextCell);
 
 	Link* getMyLink(){return myLink;}
+	bool isExceptionalCell() const {return myExceptionFlag;}
 	// [Adding] used by class Analyzer (as identity info. of cell)
 	int getSection() {
 		return mySection;
@@ -158,9 +183,11 @@ public:
 
 	void determineCellSeries(VehicleInterface* veh);
 	// passing information
-	void recordVehicleEntering(VehicleInterface* veh,SALTTime tEnter);
+	void recordVehicleEntering(VehicleInterface* veh,SALTTime tEnter, int recordingRouteIndex=-1);
 	void recordVehicleWaiting(VehicleInterface* veh,SALTTime tWait);
 	void recordVehicleLeaving(VehicleInterface* veh,SALTTime tLeave);
+	void recordVehicleLeavingForVirtualTransit(
+			VehicleInterface* veh, SALTTime tLeave);
 	void eraseVehicelPassingInfo(VehicleInterface* veh);
 	void clearVehiclePassingInfo();
 	void clearVehiclePassingInfo(SALTTime currentStep, int periodLength);
@@ -170,14 +197,18 @@ public:
 
 	// output related functions
 	void computePeriodicValue(SALTTime currentStep, int periodLength);
-    void computePeriodicValueV3(SALTTime currentStep, int periodLength);
+    void computePeriodicValueV3(SALTTime currentStep, int periodLength,
+            SALTTime passedStart=-1, SALTTime passedEnd=-1);
 	void computeSpeed(SALTTime currentStep, int periodLength);
 	// the speed metric used by SEOUL city
 	void computeSpeedV2(SALTTime currentStep, int periodLength);
     Speed computeVehicleSpeed(VehicleInterface* veh);
     Speed computeVehicleSpeedV3(VehicleInterface* veh);
     void computeVehicleNumber(SALTTime currentStep, int periodLength);
-    void computeVehicleNumberV3(SALTTime currentStep, int periodLength);
+    void computeVehicleNumberV3(SALTTime currentStep, int periodLength,
+            SALTTime passedStart=-1, SALTTime passedEnd=-1);
+    void markTerminalArrival(VehicleInterface* veh, SALTTime completedAt);
+    unsigned long long getTerminalArrivalsInPassedWindow() const { return myTerminalArrivalsInPassedWindow; }
 	void computeWaiting(SALTTime currentStep, int periodLength);
 
 
@@ -213,6 +244,13 @@ public:
 
 
 
+    // Read-only observation; queue membership is authoritative, no movement/cache calls.
+    template<class F> void visitTrafficState(F visitor) {
+        for (const auto& x:myRunningQ) visitor(std::get<0>(x),"RUNNING",this);
+        for (const auto& x:myWaitingQ) visitor(std::get<0>(x),"WAITING",this);
+        for (const auto& x:myPendingQ) visitor(std::get<0>(x),"PENDING",this);
+        for (const auto& x:myReceivingQ) visitor(std::get<0>(x),"RECEIVING",std::get<2>(x));
+    }
 	int getNumVehicles();
 	std::vector<std::string> getVehicles();
 
@@ -226,6 +264,10 @@ public:
         this->myEventACState = state;
     }
 
+    // Initialization only: called by NetworkManager after all CSV rows validate.
+    void configureInitialCapacityOverride(double factor);
+    // Seal finalized Pocket/CSV storage before traffic; idempotent.
+    void finalizeInitialCapacity();
     void setMyEventControlledCapacity(double capacity);
 
 protected:
@@ -263,8 +305,12 @@ public:
 	
 	bool myOutFlowCellFlag = false; // myLastSectionFlag and myLink->isOutflowLink()
 
+    bool myCapacityOverrideConfigured = false;
+    double myInitialCapacityOverride = 1;
 	bool myPocketFlag = false;    // left of right pocket cell, the capacity is double
 
+    Length myInitialVirtualLength = 0.0f;
+    bool myInitialVirtualLengthFinalized = false;
     bool myEventControlledCapFlag = false;    // Under Uni-Direction-Restrict Event, opposite link's capacity is multiplied
     double myEventControlledCapacity = 1.0;
 
@@ -297,6 +343,7 @@ public:
 
 	// @@2 number of vehicle have passed during observation period
 	int myNumVehicleHavePassed=0;
+    unsigned long long myTerminalArrivalsInPassedWindow=0;
 	float myAverageNumVehs = -1;
 	float myAverageDensity = -1;
 	// @@3 average waiting length
@@ -335,9 +382,31 @@ public:
 
 	// map[veh id] =  <entered time, time to start waiting, leaved time>
 	map<string, tuple<SALTTime,SALTTime, SALTTime>> myVehiclePassingInfo;
+    using PassingRecord = std::pair<const std::string, tuple<SALTTime,SALTTime,SALTTime>>;
+    // Internal metadata follows the existing passage lifetime, including archives.
+    // The implicit Length view preserves all existing speed/density inputs.
+    struct PassingMetadata {
+        Length length;
+        bool terminalCommitted;
+        PassingMetadata(Length value=0) : length(value), terminalCommitted(false) {}
+        operator Length() const { return length; }
+    };
+    using CompletedPassingRecord = std::pair<PassingRecord, PassingMetadata>;
+    // Only displaced completed visits are archived; the current-ID map stays intact.
+    std::list<CompletedPassingRecord> myCompletedPassingInfo;
+    template<class F> void forEachRetainedPassingRecord(F visit) const {
+        for (const auto& item : myCompletedPassingInfo) visit(item.first, item.second);
+        for (const auto& item : myVehiclePassingInfo) {
+            const auto len = myVehicleLenInfo.find(item.first);
+            if (len == myVehicleLenInfo.end())
+                throw std::runtime_error("Passing Info vehicle length is missing");
+            visit(item, len->second);
+        }
+    }
+
 	// map[veh] =  <entered time, time to start waiting, leaved time>
 //	map<VehicleInterface*, tuple<SALTTime,SALTTime, SALTTime>> myVehiclePassingInfo;
-    map<string, Length> myVehicleLenInfo;
+    map<string, PassingMetadata> myVehicleLenInfo;
 
 
 };

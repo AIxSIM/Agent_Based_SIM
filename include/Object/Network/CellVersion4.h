@@ -21,6 +21,16 @@ namespace SALT{
             ERROR
         };
 
+        enum class MovementFailureReason {
+            NONE,
+            END_OF_ROUTE,
+            CONNECTION_MISSING,
+            LANE_CONNECTION_MISSING,
+            EXCEPTIONAL_CHAIN_BROKEN,
+            NEXT_CELL_MISSING,
+            ROUTE_INVALID
+        };
+
 
         class Cell : public SALT::CellInterface {
         public:
@@ -45,6 +55,8 @@ namespace SALT{
 
             bool isEndOfLocalRoute(VehicleInterface* veh);
             bool isEndOfGlobalRoute(VehicleInterface* veh);
+            bool isNormalArrival(VehicleInterface* veh);
+            MovementFailureReason getMovementFailureReason(VehicleInterface* veh);
 
             VEH_HANDLE_TYPE getHowToHandle(VehicleInterface* veh);
             VEH_HANDLE_TYPE getHowToHandleStandalone(VehicleInterface* veh);

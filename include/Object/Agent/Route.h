@@ -34,6 +34,7 @@ public:
 
 	Link* getLink(int index);
 	int getLinkIndex(Link* link);
+	int getLinkIndexAtOrAfter(Link* link, int startIndex) const;
 
 	//	Link* getDepartingLink();
 	Link* getNextLink(Link* link);
@@ -68,7 +69,9 @@ public:
 	// @brief: given global route and the local offset, build localRoute
 	// @return: success or failure to build local route
 	Result buildLocalRoute(string _linkListString, NetworkManager* networkManagerToRef);
-    Result replaceRoute(int startIndex, string _linkListString, NetworkManager* networkManagerToRef);
+    Result replaceRoute(int startIndex, string _linkListString,
+            NetworkManager* networkManagerToRef, int fromLane=-1,
+            bool* routeChanged=nullptr);
 	string getRemainingRoute(int startIndexOfRemainingRoute);
 
 	Link* getLastLinkOnLocalRoute();

@@ -46,8 +46,10 @@ namespace SALT {
         Result _setTargets(string _id, EventState _state, float _capacity, string _targetlinks);
         Result setTargets(string _id, string _state, string _capacity, string _targetlinks);
         Result setMyIntersections(SALTTime _intersectionST, EventInterface * _intersectionEvent);
+        Result setMySpecialTargets(string _id, string _from, string _to, string _fromlane, string _tolane);
         void _checkAndFillIntersections(SALTTime _time);
         void _buildupTargetLinks();
+        void _buildupRelatedTrafficSignal();
         // ------------------------------------------------------------------------------------
 
         //Temporary
@@ -87,6 +89,14 @@ namespace SALT {
         EventState getTargetState(string _id) { return std::get<0>(myTargets[_id]); }
         std::vector<std::string> getTargetIDs();
 
+        std::map<std::string, tuple<std::string, std::string, std::string, std::string>> getMySpecialTargets() { return mySpecialTargets; }
+        
+        bool isAddonConnFlag() { return addonconnFlag; }
+        void setAddonConnFlag(bool _flag) { addonconnFlag = _flag; }
+
+        std::map<std::string, std::string> getMyRelatedTrafficSignalInfo() {  return myRelatedTrafficSignalInfo;  }
+        std::string getRelatedTrafficSignalID(std::string _linkID) {  return myRelatedTrafficSignalInfo[_linkID];  }
+
         // EventHandleMode getMode() { return myMode; }
         // void setMode(EventHandleMode _mode) { myMode = _mode; }
 
@@ -115,6 +125,11 @@ namespace SALT {
         std::map<SALTTime, std::vector<EventInterface *>> myIntersections;        // map<Intersection Start Time, Heading Event> --> This Event == Following Event (by Time)
         std::map<std::string, std::pair<EventState, float>> myTargetLinks;
         std::map<std::string, std::pair<EventState, float>> myIntersectionTargetLinks;
+        
+        //change the connection 1) add, 2) cut
+        std::map<std::string, tuple<std::string, std::string, std::string, std::string>> mySpecialTargets;
+        bool addonconnFlag = false;
+        std::map<std::string, std::string> myRelatedTrafficSignalInfo;
 
         EventState _matchingEventState(string _state);
 

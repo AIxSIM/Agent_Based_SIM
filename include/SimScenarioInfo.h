@@ -53,12 +53,20 @@ public:
     string tlsFile;
     vector<string> routeFileList;   // list --> vector (change)
 
+    string cellCapacityOverrideFile; // Optional, Scenario-directory-relative CSV.
     string eventFile;
     string weatherFile;
 
     //ModelParameters
     Length minCellLength = 30.0;
     Length vehLength = 7.0;
+
+	// Virtual transit is fail-closed. Enabling it requires both recovery
+	// limits to be explicitly configured with positive values.
+	bool virtualTransitEnabled = false;
+	SALTTime virtualTransitReinsertionRetryInterval = 1;
+	unsigned long long virtualTransitMaxReinsertionAttempts = 0;
+	SALTTime virtualTransitMaxDuration = 0;
 
     //OutputParameters
     string outputDir;

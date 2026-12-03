@@ -8,6 +8,10 @@
 #ifndef NETWORKMANAGER_H_
 #define NETWORKMANAGER_H_
 
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+namespace SALT { namespace tier1 { struct IntegrationAccess; } }
+#endif
+
 //#include <iostream>
 
 #include <Object/Network/CellInterface.h>
@@ -19,13 +23,62 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
+
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+namespace SALT { namespace tier1 { struct Access; } }
+#endif
 namespace SALT{
 
 class SimScenarioInfo;
 
+struct ConnectionKey {
+    std::string fromLinkID;
+    std::string toLinkID;
+    int fromLane = -1;
+    int toLane = -1;
+
+    ConnectionKey() = default;
+    ConnectionKey(const std::string& _fromLinkID,
+                  const std::string& _toLinkID,
+                  int _fromLane,
+                  int _toLane)
+        : fromLinkID(_fromLinkID),
+          toLinkID(_toLinkID),
+          fromLane(_fromLane),
+          toLane(_toLane) {}
+
+    bool operator<(const ConnectionKey& other) const {
+        return std::tie(fromLinkID, toLinkID, fromLane, toLane)
+             < std::tie(other.fromLinkID, other.toLinkID,
+                        other.fromLane, other.toLane);
+    }
+
+    bool operator==(const ConnectionKey& other) const {
+        return fromLinkID == other.fromLinkID
+            && toLinkID == other.toLinkID
+            && fromLane == other.fromLane
+            && toLane == other.toLane;
+    }
+};
+
+struct ConnectionOwnershipRecord {
+    Connection* effectiveConnection = nullptr;
+    bool baseOwned = false;
+    bool attached = false;
+    std::set<std::string> eventOwners;
+};
+
 class NetworkManager {
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+    friend struct SALT::tier1::IntegrationAccess;
+#endif
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+    friend struct SALT::tier1::Access;
+#endif
+
 private:
 	static NetworkManager* instance;
 
@@ -93,7 +146,32 @@ public:
 	void importVehicleDump(string path_to_dump);
 
     void reconfig();
+
+	//process event with add connection on existing network
+	Result reflectAddConnection(Connection* _connection);
+	Result attachEventConnection(const std::string& _eventID,
+	                             const std::string& _fromLinkID,
+	                             const std::string& _toLinkID,
+	                             int _fromLane,
+	                             int _toLane);
+	Result detachEventConnection(const std::string& _eventID,
+	                             const std::string& _fromLinkID,
+	                             const std::string& _toLinkID,
+	                             int _fromLane,
+	                             int _toLane);
+
+    ConnectionKey makeConnectionKey(Connection* _connection) const;
+    const ConnectionOwnershipRecord* findConnectionOwnership(
+        const ConnectionKey& _key) const;
+    size_t getConnectionOwnershipCount() const {
+        return myConnectionOwnership.size();
+    }
+    bool validateConnectionOwnershipState() const;
 private:
+    void initializeBaseConnectionOwnership();
+    void refreshTrafficSignalSuspension(Node* _viaNode);
+    Result reportConnectionMutationValidation(
+        const std::string& _action, const ConnectionKey& _key) const;
 	// obj list
 	vector<Node*> myNodeList;
 	vector<Link*> myLinkList;
@@ -107,6 +185,9 @@ private:
 	// obj getter using id
 	map<string, Node*> myNodeMap;
 	map<string, Link*> myLinkMap;
+
+    // Full lane-level identity -> base/event ownership state.
+    map<ConnectionKey, ConnectionOwnershipRecord> myConnectionOwnership;
 
 	// active cell is a cell that has at least one vehicle.
 	set<CellInterface*> myActiveCellSet;

@@ -8,12 +8,20 @@
 #ifndef OBJECTT_TRAFFICSIGNAL_H_
 #define OBJECTT_TRAFFICSIGNAL_H_
 
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+namespace SALT { namespace tier1 { struct IntegrationAccess; } }
+#endif
+
 #include <utils/config.h>
 #include <map>
 #include <set>
 #include <string>
 
 
+
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+namespace SALT { namespace tier1 { struct Access; } }
+#endif
 namespace SALT{
     class Link;
     class Node;
@@ -21,6 +29,13 @@ namespace SALT{
     class TrafficSignalSchedule;
 
     class TrafficSignal {
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+    friend struct SALT::tier1::IntegrationAccess;
+#endif
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+    friend struct SALT::tier1::Access;
+#endif
+
     public:
         TrafficSignal();
         virtual ~TrafficSignal();

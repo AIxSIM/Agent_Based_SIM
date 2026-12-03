@@ -8,6 +8,10 @@
 #ifndef SIMULATIONCONTROLLER_H_
 #define SIMULATIONCONTROLLER_H_
 
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+namespace SALT { namespace tier1 { struct IntegrationAccess; } }
+#endif
+
 #include <iostream>
 #include <utils/config.h>
 #include <string>
@@ -30,6 +34,9 @@ class ModelInterface;
 
 
 class SimulationController {
+#ifdef ABTS_RUNNINGQ_INTEGRATION_TESTS
+    friend struct SALT::tier1::IntegrationAccess;
+#endif
 public:
 	SimulationController(){};
 	virtual ~SimulationController();

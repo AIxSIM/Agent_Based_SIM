@@ -9,6 +9,8 @@
 #define VEHICLEINTERFACE_H_
 
 #include <utils/config.h>
+#include <memory>
+#include <cstdint>
 #include <iostream>
 #include <list>
 #include <map>
@@ -23,7 +25,60 @@ class CellInterface;
 class Link;
 class TrafficSignal;
 
+enum class RouteReplacementOutcome {
+	NOT_ATTEMPTED,
+	CHANGED,
+	UNCHANGED,
+	DEFERRED_INTERLINK_TRANSFER,
+	NO_CANDIDATE,
+	CURRENT_CELL_UNRESOLVED,
+	VALIDATION_FAILED
+};
+
+enum class RerouteWaitState {
+	NONE,
+	REQUIRED,
+	WAITING
+};
+
+enum class VirtualTransitState {
+	NONE,
+	REQUESTED,
+	IN_TRANSIT,
+	READY_TO_REINSERT,
+	REINSERTION_WAIT,
+	COMPLETED,
+	FAILED,
+	RECOVERY_EXHAUSTED
+};
+
+enum class VirtualTransitReinsertionValidation {
+	NOT_EVALUATED,
+	VALID,
+	INVALID_STATE,
+	SOURCE_CELL_UNRESOLVED,
+	TARGET_NOT_FORWARD,
+	EXCEPTIONAL_LINK,
+	RESTRICTED_LINK,
+	CONNECTION_MISSING,
+	LANE_INVALID,
+	CELL_MISSING,
+	EXCEPTIONAL_CELL,
+	RESTRICTED_CELL
+};
+
+enum class VehicleTerminationReason {
+	NONE,
+	ARRIVED,
+	NO_VALID_ROUTE,
+	REROUTE_TIMEOUT,
+	TELEPORT_FAILED,
+	RECOVERY_LIMIT_EXCEEDED,
+	INVALID_ROUTE
+};
+
 class VehicleInterface {
+	friend class VehicleManager;
 public:
 	VehicleInterface();
     VehicleInterface(Route* _route, string _departTime, int _routeIndex,  ID _ID);
@@ -37,6 +92,10 @@ public:
 	void updateStatusWhenNewCell();
 	void updateStatusWhenNewLink();
 	void handleStartingLinkException();
+	void beginInterLinkTransfer(Link* targetLink);
+	void endInterLinkTransfer();
+	bool isInterLinkTransferPending() const;
+	Link* getPendingArrivalLink() const;
 
 	void clearCellSeries();
 	void appendCellPosition(int section, int lane);
@@ -137,9 +196,19 @@ public:
     SALT::Result replaceCurrentRoutes(string _linkListString, NetworkManager* networkManagerToRef);
 
     // passing information
-    void recordEntering(tuple<SALTTime,SALTTime,SALTTime>tEnterTuple);
-    void recordWaiting(tuple<SALTTime,SALTTime,SALTTime>tWaitTuple);
-    void recordLeaving(tuple<SALTTime,SALTTime,SALTTime>tLeaveTuple);
+    struct TraversalCompletion {
+        Link* link;
+        int visit, nextVisit;
+        SALTTime enter, exit;
+        bool eligible;
+        int reason; // 0 eligible, 1 partial origin, 2 interrupted visit
+    };
+    void beginLinkTraversal(int visit, SALTTime enter, bool fullOrigin);
+    TraversalCompletion captureLinkTraversal(Link* link, int nextVisit, SALTTime exit) const;
+    bool commitLinkTraversal(const TraversalCompletion& completion);
+    void recordEntering(tuple<SALTTime,SALTTime,SALTTime>tEnterTuple, int sectionIndex, int routeIndex);
+    void recordWaiting(tuple<SALTTime,SALTTime,SALTTime>tWaitTuple, int sectionIndex);
+    void recordLeaving(tuple<SALTTime,SALTTime,SALTTime>tLeaveTuple, int sectionIndex);
     void managePassingInfo();
 //    void clearPassingInfo(SALTTime currentStep, int periodLength);
 
@@ -174,8 +243,54 @@ public:
     }
 
     SALT::Result replaceCurrentRoutesWithPreference(NetworkManager *networkManagerToRef);
+	RouteReplacementOutcome getLastRouteReplacementOutcome() const;
+	unsigned long long getRouteReplacementOutcomeCount(
+			RouteReplacementOutcome outcome) const;
+	void requireRerouteWait(SALTTime currentTime);
+	void clearRerouteWait();
+	RerouteWaitState getRerouteWaitState() const;
+	SALTTime getRerouteWaitStartTime() const;
+	SALTTime getLastRerouteRetryTime() const;
+	unsigned long long getRerouteRetryCount() const;
+	bool requestVirtualTransit(SALTTime currentTime, Link* sourceLink,
+			Link* targetLink, SALTTime virtualTravelTime);
+	bool beginVirtualTransit(SALTTime currentTime);
+	bool updateVirtualTransit(SALTTime currentTime);
+	bool beginVirtualTransitReinsertion(SALTTime currentTime);
+	void completeVirtualTransit(SALTTime currentTime);
+	void failVirtualTransit(SALTTime currentTime);
+	void exhaustVirtualTransitRecovery(SALTTime currentTime);
+	void clearVirtualTransit();
+	VirtualTransitState getVirtualTransitState() const;
+	SALTTime getVirtualTransitRequestTime() const;
+	SALTTime getVirtualTransitStartTime() const;
+	SALTTime getVirtualTransitEndTime() const;
+	SALTTime getVirtualTravelTime() const;
+	SALTTime getLastVirtualTransitReinsertionTime() const;
+	unsigned long long getVirtualTransitReinsertionCount() const;
+	Link* getVirtualTransitSourceLink() const;
+	Link* getVirtualTransitTargetLink() const;
+	VirtualTransitReinsertionValidation validateVirtualTransitReinsertion();
+	VirtualTransitReinsertionValidation
+			getVirtualTransitReinsertionValidation() const;
+	CellInterface* getVirtualTransitReinsertionCell() const;
+	int getVirtualTransitTargetRouteIndex() const;
+	int getVirtualTransitTargetLane() const;
+	bool applyVirtualTransitReinsertionPosition();
+	bool recordTermination(VehicleTerminationReason reason,
+			SALTTime currentTime);
+	VehicleTerminationReason getTerminationReason() const;
+	SALTTime getTerminationTime() const;
 
 protected:
+	// Standby scheduling and ordering are handled by VehicleManager.
+	void setMyDepartTime(SALTTime departTime) { myDepartTime = departTime; }
+	CellInterface* getCurrentCellForRouteReplacement() const;
+	void rebuildRouteDependentState(CellInterface* currentCell);
+	void recordRouteReplacementOutcome(RouteReplacementOutcome outcome);
+	bool isNextValidLinkRestricted();
+	void clearRerouteWaitIfMovementAllowed();
+
 	//	(constant) fixed values during simulation
 	//public:
 	ID myID;
@@ -214,9 +329,44 @@ protected:
 //	tuple<CellInterface*, CellInterface*> myNextValidCellCache; // <current cell, next valid cell>
 	CellInterface* myCurrentCell=nullptr;
 	CellInterface* myNextValidCell=nullptr;
+	Link* myPendingArrivalLink=nullptr;
+	RouteReplacementOutcome myLastRouteReplacementOutcome =
+			RouteReplacementOutcome::NOT_ATTEMPTED;
+	map<RouteReplacementOutcome, unsigned long long> myRouteReplacementOutcomeCounts;
+	RerouteWaitState myRerouteWaitState = RerouteWaitState::NONE;
+	SALTTime myRerouteWaitStartTime = -1;
+	SALTTime myLastRerouteRetryTime = -1;
+	unsigned long long myRerouteRetryCount = 0;
+	VirtualTransitState myVirtualTransitState = VirtualTransitState::NONE;
+	SALTTime myVirtualTransitRequestTime = -1;
+	SALTTime myVirtualTransitStartTime = -1;
+	SALTTime myVirtualTransitEndTime = -1;
+	SALTTime myVirtualTravelTime = 0;
+	SALTTime myLastVirtualTransitReinsertionTime = -1;
+	unsigned long long myVirtualTransitReinsertionCount = 0;
+	Link* myVirtualTransitSourceLink = nullptr;
+	Link* myVirtualTransitTargetLink = nullptr;
+	VirtualTransitReinsertionValidation myVirtualTransitReinsertionValidation =
+			VirtualTransitReinsertionValidation::NOT_EVALUATED;
+	CellInterface* myVirtualTransitReinsertionCell = nullptr;
+	int myVirtualTransitTargetRouteIndex = -1;
+	int myVirtualTransitTargetLane = -1;
+	VehicleTerminationReason myTerminationReason =
+			VehicleTerminationReason::NONE;
+	SALTTime myTerminationTime = -1;
 
 	map<int,map<int,tuple<SALTTime,SALTTime,SALTTime>>> myPassingInfo;
-    // map[link_index][cell_index] = <entered time, time to start waiting, leaved time>
+    struct TraversalState {
+        int entryVisit=-1, finalizedVisit=-1;
+        SALTTime entry=-1, finalizedEnter=-1, finalizedExit=-1;
+        Link* finalizedLink=nullptr;
+        bool fullOrigin=false, interrupted=false, finalizedEligible=false;
+        int finalizedReason=-1;
+    };
+    std::unique_ptr<TraversalState> myLinkTraversal;
+
+    // map[route visit index][absolute Link section] = <enter, wait, leave>.
+    // Recording identity does not change when the movement CellSeries is rebased.
 
     // For Version4
     map<RouteSelect,string> myCandidateRoutes;     // Multiple Routes -->  Agent Behavior Model choose 1 route
