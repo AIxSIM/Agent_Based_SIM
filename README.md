@@ -242,7 +242,7 @@ AIxSIM ABTS는 일반 및 예외 교통상황에서 도로 단위 교통상태�
 
 ### 7.2 선택적 교통 통계 출력 활성화
 
-Core Traffic Statistics 기능이 포함된 빌드에서는 기존 실행 명령 앞에 환경변수 `SALT_CORE_TRAFFIC_STATS=1`을 추가하여 Link 상태 및 차량 Census를 수집·저장할 수 있다. `0` 또는 미설정이면 OFF이며, 지원 빌드에서 옵션을 변경하기 위해 소스를 수정하거나 재빌드할 필요는 없다.
+현재 버전에서 사용 확인된 교통 통계 옵션은 `SALT_CORE_TRAFFIC_STATS=1`이다. Core Traffic Statistics 기능이 포함된 빌드에서는 기존 실행 명령 앞에 환경변수 `SALT_CORE_TRAFFIC_STATS=1`을 추가하여 Link 상태 및 차량 Census를 수집·저장할 수 있다. `0` 또는 미설정이면 OFF이며, 지원 빌드에서 옵션을 변경하기 위해 소스를 수정하거나 재빌드할 필요는 없다.
 
 ```bash
 # 기본 실행
@@ -273,22 +273,7 @@ import libsalt
 | `NonArrivalByLink.csv` | Link별 / 종료 시점 | 미도착 차량의 물리 위치와 Pending 배정 및 Receiving 대상 분포 |
 | `VehicleConservation.json` | 실행별 / 종료 시점 | 로드 차량 모집단의 ARRIVED/RUNNING/UNKNOWN 분할, 보존 여부 및 중복 진단 |
 
-### 7.4 선택적 추가 진단 환경변수
-
-| 환경변수 | 기능 |
-|---|---|
-| `SALT_CORE_TRAFFIC_STATS=1` | Link 상태 및 차량 Census 출력 (7.3절의 네 파일) |
-| `SALT_TRAFFIC_OBSERVABILITY=1` | Timeout/Rollback 등 이벤트 진단 (별도 CSV 설정 및 Coverage 확인 필요) |
-| `SALT_LINK_TRAVERSAL_STATS=1` | 지원 조건에서 기존 PeriodicOutput에 Link traversal 통계 컬럼 추가 |
-
-```bash
-# 교통 통계와 이벤트 진단 동시 활성화 예시
-SALT_CORE_TRAFFIC_STATS=1 SALT_TRAFFIC_OBSERVABILITY=1 python3 scripts/default.py -s data/SALT_202009_00940/SALT_202009_00940.json
-```
-
-이벤트 진단 파일 경로는 `SALT_TRAFFIC_OBSERVABILITY_FILE` 등 별도 설정의 영향을 받는다. 세 옵션은 서로 다른 기능이며, Core Traffic Statistics만 활성화한다고 이벤트 진단 CSV나 traversal 컬럼이 자동으로 생성되는 것은 아니다.
-
-### 7.5 실행 중 Link 통계 조회 API
+### 7.4 실행 중 Link 통계 조회 API
 
 Core Traffic Statistics 및 해당 Getter가 포함된 libsalt 빌드에서는 CSV를 직접 파싱하지 않고 마지막으로 집계가 완료된 Interval의 Link 통계를 조회할 수 있다.
 
@@ -299,9 +284,9 @@ link_stats = libsalt.link.getTrafficStats(link_id)  # 실제 Link ID 사용
 all_link_stats = libsalt.link.getAllTrafficStats()
 ```
 
-Getter는 읽기 전용으로, 현재 집계 중인 구간을 강제로 확정하거나 CSV를 Flush하지 않는다. 공개 `Link.h`에서 두 API 선언을 확인할 수 있으나, 배포 바이너리에서의 실행 및 반환 객체의 Python 접근 방식은 별도 확인이 필요하다. 첨부 개발 기준에서는 CSV OFF / API ON 독립 실행이 지원·검증되지 않았으므로 통계 수집을 활성화하여 사용한다.
+현재 libsalt에서 노출된 추가 교통 통계 조회 API는 LinkState에 해당하는 위 두 Getter이다. 차량별 최종 상태 및 모집단 보존 등은 7.3절의 파일 출력으로 활용한다. Getter는 읽기 전용으로, 현재 집계 중인 구간을 강제로 확정하거나 CSV를 Flush하지 않는다. 공개 `Link.h`에서 두 API 선언을 확인할 수 있으나, 배포 바이너리에서의 실행 및 반환 객체의 Python 접근 방식은 별도 확인이 필요하다. 첨부 개발 기준에서는 CSV OFF / API ON 독립 실행이 지원·검증되지 않았으므로 통계 수집을 활성화하여 사용한다.
 
-### 7.6 데이터 해석 및 활용 시 유의사항
+### 7.5 데이터 해석 및 활용 시 유의사항
 
 - `LinkState`의 `link_inflow`/`link_outflow`는 실제 Link 경계 이동량으로, 라우팅에 의해 할당된 경로 수요 및 PeriodicOutput의 `VehPassed`와 정의가 다르다.
 - `mean_resident`는 구간 평균 체류 차량 수이며, `*_q_end`는 구간 종료 시점의 Queue Snapshot이다. 마지막 Partial Window의 실제 길이를 고려한다.
@@ -315,7 +300,7 @@ Getter는 읽기 전용으로, 현재 집계 중인 구간을 강제로 확정�
 
 관련 데이터 저장소: [AIxSIM_Data](https://github.com/AIxSIM/AIxSIM_Data) (접근 권한 필요). 데이터셋별 상세 스키마와 실제 제공 범위는 해당 저장소의 문서를 참조한다.
 
-> 추가 통계 출력과 Getter는 Core 개발 기준에서 구현 및 제한된 범위의 검증이 이루어진 기능이다. 공개 저장소의 정적 라이브러리에서 모든 옵션이 지원되는지, 최신 Core와 정확히 일치하는지에 대한 신규 빌드·실행 검증은 수행하지 않았다.
+> 현재 버전에서 사용자 테스트로 확인된 통계 활성화 옵션은 `SALT_CORE_TRAFFIC_STATS=1`이다. 다른 진단 옵션은 지원 및 검증 범위가 확인될 때까지 본 문서에서 제외한다. 공개 정적 라이브러리와 최신 Core의 정확한 버전 일치 및 Getter의 실행 검증은 별도 확인이 필요하다.
 
 ## 8. 개발 방향 및 배포 범위
 
