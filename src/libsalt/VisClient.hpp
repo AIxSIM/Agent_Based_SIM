@@ -28,7 +28,7 @@ namespace libsalt {
         std::string remoteHost = "127.0.0.1";
         // visualization server's port
         int remotePort;
-        VisClientState status = VisClientState::FINISHED;
+        std::atomic<VisClientState> status { VisClientState::FINISHED };
 
 //        boost::asio::io_service io;
 //        boost::asio::io_service::strand strand;
@@ -37,12 +37,52 @@ namespace libsalt {
         boost::scoped_ptr<boost::thread> io_thd;
         boost::asio::ip::tcp::socket socket;
 
-        boost::asio::deadline_timer* statusTimer = nullptr;
-        boost::asio::deadline_timer* dataTimer = nullptr;
+        std::unique_ptr<boost::asio::deadline_timer> statusTimer;
+        std::unique_ptr<boost::asio::deadline_timer> dataTimer;
+        boost::asio::deadline_timer shutdownTimer;
+        std::unique_ptr<boost::asio::io_context::work> ioWork;
 
         // Serialize every socket write and keep packet storage alive until the
         // asynchronous operation completes.
-        typedef std::shared_ptr<std::vector<char>> PacketPtr;
+        // Budget includes packets awaiting strand dispatch and the active write.
+        struct QueueBudget {
+            std::mutex mutex;
+            std::size_t packets = 0;
+            std::size_t bytes = 0;
+        };
+        struct Packet {
+            std::vector<char> bytes;
+            std::shared_ptr<QueueBudget> budget;
+            // Construct only while holding budget->mutex.
+            Packet(std::size_t size, const std::shared_ptr<QueueBudget>& b)
+                : bytes(size), budget(b) {
+                ++budget->packets;
+                budget->bytes += size;
+            }
+            ~Packet() {
+                std::lock_guard<std::mutex> lock(budget->mutex);
+                --budget->packets;
+                budget->bytes -= bytes.size();
+            }
+        };
+        typedef std::shared_ptr<Packet> PacketPtr;
+        enum { QueuePacketLimit = 32, QueueByteLimit = 4 * 1024 * 1024,
+               ShutdownGraceMilliseconds = 250 };
+        std::shared_ptr<QueueBudget> queueBudget { std::make_shared<QueueBudget>() };
+        std::mutex submissionMutex;
+        std::mutex ownerMutex;
+        std::mutex dataBuildMutex;
+        std::atomic<bool> accepting { false };
+        std::atomic<bool> shutdownRequested { false };
+        std::atomic<int> progressSnapshot { 0 };
+        bool transportClosed = false; // I/O thread, or owner before thread start
+        bool draining = false;        // I/O thread only
+        PacketPtr makePacket(const void* source, std::size_t size, bool finalStatus);
+        PacketPtr makeFinalStatusPacket();
+        void runIo();
+        void requestShutdown(bool failure, const char* reason);
+        void beginShutdown(PacketPtr finalStatus);
+        void closeTransport();
         std::deque<PacketPtr> writeQueue;
 
         // sendDataMessageInternal() can be requested from simulation steps
@@ -94,6 +134,8 @@ namespace libsalt {
 
     public:
         int interval = 1;
+        // Called by the simulation owner, never read SC from the I/O thread.
+        void updateProgress(int value) { progressSnapshot.store(value); }
 
         // Starts asynchronous connection to VisServer
         VisClient(SALT::SimulationController* SC_, std::string& remoteHost_, int remotePort_);
@@ -103,62 +145,9 @@ namespace libsalt {
         }
 
         // start threads
-        void start() {
-            // std::cout << "Starting VisClient.start()" << std::endl;
-            if (status == VisClientState::RUNNING) {
-                return;
-            }
+        void start();
 
-            // io_service를 main thread 로부터 분리하기 위해서 별도의 thread 생성
-//            io_thd.reset(new boost::thread(boost::bind(&boost::asio::io_service::run, boost::ref(io))));
-            io_thd.reset(new boost::thread(boost::bind(&boost::asio::io_context::run, boost::ref(io))));
-
-            //boost::thread t(boost::bind(&boost::asio::io_context::run, &io));
-            //th_service = boost::bind(&boost::asio::io_service::run, &service);
-
-            //std::cout << "Started VisClient.start()" << std::endl;
-
-            boost::asio::ip::tcp::resolver resolver(io);
-            boost::asio::ip::tcp::resolver::query query(remoteHost, std::to_string(remotePort));
-            boost::asio::ip::tcp::resolver::iterator endpoint_iterator = resolver.resolve(query);
-
-            //std::cout << "Connecting to VisServer: " << remoteHost << ":" << remotePort << std::endl;
-
-            // Start an asynchronous connect operation
-            //boost::asio::async_connect(socket, boost::asio::ip::tcp::endpoint(boost::asio::ip::tcp::v4(), remotePort), boost::bind(&VisClient::handleConnection, this, boost::asio::placeholders::error));
-            boost::asio::async_connect(socket, endpoint_iterator, boost::bind(&VisClient::handleConnection, this, boost::asio::placeholders::error));
-
-            // Set status as running
-            status = VisClientState::RUNNING; // RUNNING
-        }
-
-        void stop() {
-            if (!io_thd) {
-                return;
-            }
-
-            status = VisClientState::FINISHED; // FINISHED
-
-            if (statusTimer != nullptr) {
-                statusTimer->cancel();
-                statusTimer->expires_from_now(boost::posix_time::seconds(0));
-            }
-
-            if (dataTimer != nullptr) {
-                dataTimer->cancel();
-                dataTimer->expires_from_now(boost::posix_time::seconds(0));
-            }
-
-            sendLastStatusMessage();
-
-            // Wait for 3 second, so that last message is successfully sent to VisServer
-            boost::this_thread::sleep(boost::posix_time::seconds(3));
-
-            io.stop();
-            io_thd->join();
-
-            socket.close();
-        }
+        void stop();
 
         // handle completion of connection
         void handleConnection(const boost::system::error_code& e);
