@@ -1,3 +1,5 @@
+#include <utils/RouteDiagnosis.h>
+#include <utils/TrafficObservability.h>
 /****************************************************************************/
 // C++ libsalt API implementation
 /****************************************************************************/
@@ -6,10 +8,12 @@
 #include <vector>
 #include <set>
 #include <algorithm>
+#include <sstream>
 #include "Routing.h"
 #include "Simulation.h"
 #include "Vehicle.h"
 #include "Object/Network/Link.h"
+#include "Object/EventManager.h"
 #include "Router/Router.h"
 #include "utils/config.h"
 
@@ -83,31 +87,67 @@ namespace libsalt {
     void Routing::build_init_routing_table() {
         SALT::SimulationController * SC = Simulation::getSimulationController();
         SALT::Router * RT = Simulation::getRouter();
-        RT->runDijkstra(SC);
+        //Temporarilly
+	RT->setRoutingOriginCacheMax(20000);
+	RT->runDijkstra(SC);
     }
 
     void Routing::gen_od_to_trip() {
+        SALT::SimulationController * SC = Simulation::getSimulationController();
         SALT::Router * RT = Simulation::getRouter();
-        RT->runOD2Trips();
+        RT->runOD2Trips(SC);
     }
 
     void Routing::allocate_init_routes(const int _curstep) {
         SALT::Router * RT = Simulation::getRouter();
         SALT::SALTTime curstep = (SALT::SALTTime)_curstep;
         RT->runRouter(curstep);
+	//Temporarilly
+	RT->setRoutingOriginCacheMax(5000);
     }
 
     void Routing::allocate_inter_routes(const int _curstep, bool write_file) {
         SALT::SimulationController * SC = Simulation::getSimulationController();
         SALT::Router * RT = Simulation::getRouter();
         SALT::SALTTime curstep = (SALT::SALTTime)_curstep;
+        trafficobs::record(trafficobs::ROUTING_ALLOCATION_REQUESTED, nullptr, SC->getCurrentStep());
+        SALT::routeobs::Batch diagnosticBatch(getVehicleManager(),getNetworkManager(),curstep);
         RT->MPduaRouter(curstep, SC, write_file);
+        trafficobs::record(trafficobs::ROUTING_ALLOCATION_COMPLETED, nullptr, SC->getCurrentStep());
+    }
+
+    std::vector<int> Routing::get_route_replacement_summary() {
+        return getVehicleManager()->getRouteReplacementSummary();
     }
 
     void Routing::rebuild_routing_table() {
         SALT::SimulationController * SC = Simulation::getSimulationController();
         SALT::Router * RT = Simulation::getRouter();
+        trafficobs::record(trafficobs::ROUTING_REBUILD_REQUESTED, nullptr, SC->getCurrentStep());
         RT->runDijkstra(SC);
+        // Read the exact existing graph; never recompute costs or call a routing query.
+        if (SALT::routeobs::costsEnabled()) {
+            for(const auto& rs : RT->RT_GRAPH) for(std::size_t from=0;from<rs.second.size();++from){
+                auto source=RT->mapGraphToLink.find(static_cast<int>(from));if(source==RT->mapGraphToLink.end())continue;
+                for(const auto& edge:rs.second[from]){auto target=RT->mapGraphToLink.find(edge.second);if(target!=RT->mapGraphToLink.end())SALT::routeobs::edgeCost(SC->getCurrentStep(),static_cast<int>(rs.first),source->second,target->second,edge.first);}
+            }
+            SALT::routeobs::flushCosts();
+        }
+        trafficobs::record(trafficobs::ROUTING_REBUILD_COMPLETED, nullptr, SC->getCurrentStep());
+    }
+
+    bool Routing::has_event_routing_update() {
+        SALT::EventManager* eventManager = Simulation::getEventManager();
+        return eventManager != nullptr && eventManager->isRoutingTableDirty();
+    }
+
+    void Routing::acknowledge_event_routing_update() {
+        SALT::EventManager* eventManager = Simulation::getEventManager();
+        if (eventManager == nullptr || !eventManager->isRoutingTableDirty()) {
+            return;
+        }
+        eventManager->clearRoutingTableDirty();
+        cout << "[EventRouting] acknowledged" << endl;
     }
 
     void Routing::write_file_route_xml_completed() {
@@ -172,6 +212,60 @@ namespace libsalt {
 
     std::string Routing::get_routing_path(std::string from, std::string to) {
         return Simulation::getRouter()->get_routing_path(from, to);
+    }
+
+    std::string Routing::get_routing_path_via(std::string from, std::string to,
+                                            const std::vector<std::string>& via_links) {
+        // Preserve the existing query's exact behavior for an empty via list.
+        if (via_links.empty()) return get_routing_path(from, to);
+
+        SALT::NetworkManager* network = getNetworkManager();
+        if (network == nullptr || Simulation::getRouter() == nullptr) return "";
+
+        std::vector<std::string> waypoints;
+        waypoints.push_back(from);
+        waypoints.insert(waypoints.end(), via_links.begin(), via_links.end());
+        waypoints.push_back(to);
+        for (const std::string& waypoint : waypoints) {
+            if (network->findLinkByID(waypoint) == nullptr) return "";
+        }
+
+        std::vector<std::string> path;
+        for (std::size_t i = 1; i < waypoints.size(); ++i) {
+            std::vector<std::string> segment;
+            if (waypoints[i - 1] == waypoints[i]) {
+                segment.push_back(waypoints[i]);
+            } else {
+                std::istringstream stream(get_routing_path(waypoints[i - 1], waypoints[i]));
+                std::string linkID;
+                while (stream >> linkID) segment.push_back(linkID);
+            }
+            if (segment.empty() || segment.front() != waypoints[i - 1] ||
+                    segment.back() != waypoints[i]) return "";
+
+            if (path.empty()) {
+                path = segment;
+            } else {
+                if (path.back() != segment.front()) return "";
+                path.insert(path.end(), segment.begin() + 1, segment.end());
+            }
+        }
+
+        SALT::Link* previous = nullptr;
+        for (const std::string& linkID : path) {
+            SALT::Link* link = network->findLinkByID(linkID);
+            if (link == nullptr || (previous != nullptr && !previous->canReach(link))) {
+                return "";
+            }
+            previous = link;
+        }
+
+        std::ostringstream result;
+        for (std::size_t i = 0; i < path.size(); ++i) {
+            if (i != 0) result << ' ';
+            result << path[i];
+        }
+        return result.str();
     }
 
     int Routing::replace_route_by_vehicle_id(std::string vehID, std::string new_route) {

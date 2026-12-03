@@ -28,13 +28,20 @@ namespace libsalt {
         void gen_od_to_trip();
         void allocate_init_routes(const int _curstep);
         void allocate_inter_routes(const int _curstep, bool write_file = false);
+        std::vector<int> get_route_replacement_summary();
         void rebuild_routing_table();
+        bool has_event_routing_update();
+        void acknowledge_event_routing_update();
         void write_file_route_xml_completed();
 
         int make_routing_table(LibsaltRouteSelect rs = LibsaltRouteSelect::MINTRVTIME);
         void update_routing_table(LibsaltRouteSelect rs = LibsaltRouteSelect::MINTRVTIME);
         int recalculate_routing_table(std::string excepted_link, LibsaltRouteSelect rs = LibsaltRouteSelect::MINTRVTIME);
         std::string get_routing_path(std::string from, std::string to);
+        // Uses the current routing table; initialize it as for get_routing_path.
+        // Empty via delegates unchanged. Composed routes validate live topology.
+        std::string get_routing_path_via(std::string from, std::string to,
+                                        const std::vector<std::string>& via_links);
         int replace_route_by_vehicle_id(std::string vehID, std::string new_route);
 
         int get_dua_sec_period();
