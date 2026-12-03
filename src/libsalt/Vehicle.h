@@ -46,6 +46,7 @@ namespace libsalt {
 
         static std::string getShape(const std::string& vehicleID);
         static int getDepartTime(const std::string& vehicleID);
+        static bool setDepartureTime(const std::string& vehicleID, int departureTime);
         static int getCellIndex(const std::string& vehicleID);
         static std::string getRouteString(const std::string& vehicleID);
         static LibsaltRoute getRoute(const std::string& vehicleID);

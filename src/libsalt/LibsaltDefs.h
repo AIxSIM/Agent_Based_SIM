@@ -81,6 +81,23 @@ struct LibsaltResult {
     }
 };
 
+/** Last committed C3 interval. Values are unavailable unless hasValues is true. */
+struct LibsaltLinkTrafficStats : LibsaltResult {
+    std::string linkID, status="NO_COMPLETED_WINDOW", collectorStatus, coverage;
+    long long windowStart=-1, windowEndExclusive=-1, nominalWindowStart=-1;
+    unsigned long long samples=0;
+    bool hasValues=false, meanResidentAvailable=false;
+    unsigned long long linkInflow=0, linkOutflow=0, departures=0, transferIn=0, transferOut=0, terminalArrivals=0, virtualIn=0, virtualOut=0;
+    long long residentStart=0, residentEnd=0, runningQEnd=0, waitingQEnd=0, receivingQEnd=0, pendingQEnd=0;
+    double meanResident=INVALID_DOUBLE_VALUE;
+};
+struct LibsaltLinkTrafficStatsWindow : LibsaltResult {
+    std::string status="NO_COMPLETED_WINDOW", collectorStatus, coverage;
+    long long windowStart=-1, windowEndExclusive=-1, nominalWindowStart=-1;
+    unsigned long long samples=0;
+    std::vector<LibsaltLinkTrafficStats> links;
+};
+
 /**
  * @struct LibsaltPosition
  * @brief A 3D-position
@@ -195,6 +212,7 @@ namespace libsalt{
 %template(TLSSchedulesMap) std::map<std::string, libsalt::TLSSchedule *>;
 %template(TLSTODMap) std::map<int, std::string>;
 %template(LibsaltNodeVector) std::vector<libsalt::LibsaltNode>;
+%template(LibsaltLinkTrafficStatsVector) std::vector<libsalt::LibsaltLinkTrafficStats>;
 %template(LibsaltLinkVector) std::vector<libsalt::LibsaltLink>;
 %template(LibsaltLaneVector) std::vector<libsalt::LibsaltLane>;
 %template(LibsaltCellVector) std::vector<libsalt::LibsaltCell>;

@@ -10,6 +10,7 @@
 #include "LibsaltDefs.h"
 #include "Simulation.h"
 #include "VisClient.hpp"
+#include <utils/PerformanceMetrics.h>
 
 namespace libsalt {
     // ===========================================================================
@@ -144,6 +145,7 @@ namespace libsalt {
 
         // if (with_router == 1) --> Run simulation with router
         if (with_router == 1) {
+            SALT::performance::Scope timer(SALT::performance::ROUTER_PREPROCESS);
             RT->runData(SC);
         }
 
@@ -158,6 +160,11 @@ namespace libsalt {
             std::cerr << "--- Error: Scenario File Not Specified ---" << std::endl;
             return;
         }
+        // Simulation owns SC and RT; require close before a new session.
+        if (SC != nullptr || RT != nullptr) {
+            throw std::runtime_error("Simulation already loaded; close before loading again.");
+        }
+        SALT::performance::metrics().beginSession();
         if (outdir_prefix == "") {
             scenarioFile = argv;
             std::cout << "scenarioFile: " << scenarioFile << std::endl;
@@ -177,6 +184,12 @@ namespace libsalt {
             std::cout << "event_option: " << options << std::endl;
             std::cout << "with_router: " << with_router << std::endl;
             _load_with_outdir_prefix(options);
+        }
+        SALT::performance::metrics().endInitialization();
+        if (SALT::performance::metrics().enabled && SC != nullptr &&
+                SC->myVehicleManager != nullptr) {
+            SALT::performance::metrics().restrictedRollbackStart =
+                SC->myVehicleManager->getRestrictedEntryRollbackCount();
         }
     }
 
@@ -240,6 +253,7 @@ namespace libsalt {
             return;
         }
 
+        SALT::performance::metrics().beginLoop(false);
         do {
             auto timeStepStart = Clock::now();
             currentStep = SC->getCurrentStep();
@@ -266,13 +280,21 @@ namespace libsalt {
 
             auto timeStepEnd = Clock::now();
             auto elapsedTime = chrono::duration_cast<std::chrono::milliseconds>(timeStepEnd - timeStepStart).count();
-            SC->writeProgress(currentStep, std::to_string(elapsedTime));
+            {
+                SALT::performance::Scope timer(SALT::performance::PROGRESS);
+                SC->writeProgress(currentStep, std::to_string(elapsedTime));
+            }
 
             // Send visualization data to VisServer
             if (VC != nullptr) {
-                int interval = VC->interval; // Send every ratio'th data to VisServer
-                if (currentStep % interval == 0) {
-                    VC->sendDataMessageInternal();
+                VC->updateProgress(SC->getProgress());
+                int interval = VC->interval; // Visualization only; movement is unchanged.
+                if (interval > 0 && currentStep % interval == 0) {
+                    try { VC->sendDataMessageInternal(); }
+                    catch (const std::exception& e) {
+                        std::cerr << "[VisClient] DATA construction failed: " << e.what() << std::endl;
+                        VC->stop();
+                    }
                 }
             }
 
@@ -302,22 +324,73 @@ namespace libsalt {
 
     void
     Simulation::close(const std::string& reason) {
+        // Validate output before destroying Router or any owning Core object.
+        if (SC != nullptr && SC->myVehicleManager != nullptr
+                && SC->myVehicleManager->flushPendingTrajectory() != SALT::SUCCESS)
+            throw std::runtime_error("close refused: trajectory records are not serialized");
+        auto& perf = SALT::performance::metrics();
+        perf.endLoop();
+        // Read before destruction; no container copies or full vehicle scans.
+        if (perf.enabled && SC != nullptr) {
+            if (SC->myNetworkManager != nullptr) {
+                perf.validCells = SC->myNetworkManager->getValidCellList().size();
+                perf.activeCells = SC->myNetworkManager->getMyActiveCellSet().size();
+            }
+            if (SC->myVehicleManager != nullptr) {
+                auto* vm = SC->myVehicleManager;
+                perf.standby = vm->getStandbyVehicleCount();
+                perf.runningSet = vm->getRunningSetVehicleCount();
+                perf.virtualTransit = vm->getVirtualTransitVehicleCount();
+                perf.restrictedRollbackFinal = vm->getRestrictedEntryRollbackCount();
+                perf.restrictedRollbackSnapshotAvailable = true;
+                perf.arrived = vm->getTerminationCount(SALT::VehicleTerminationReason::ARRIVED);
+                const SALT::VehicleTerminationReason reasons[] = {
+                    SALT::VehicleTerminationReason::NO_VALID_ROUTE,
+                    SALT::VehicleTerminationReason::REROUTE_TIMEOUT,
+                    SALT::VehicleTerminationReason::TELEPORT_FAILED,
+                    SALT::VehicleTerminationReason::RECOVERY_LIMIT_EXCEEDED,
+                    SALT::VehicleTerminationReason::INVALID_ROUTE
+                };
+                for (auto termination : reasons) perf.terminated += vm->getTerminationCount(termination);
+                perf.snapshotAvailable = true;
+            }
+        }
+        SALT::performance::Metrics::Clock::time_point cleanupStart;
+        if (perf.enabled) cleanupStart = SALT::performance::Metrics::Clock::now();
         timeEnd = Clock::now();
         std::cout << "[Simulation End]" << std::endl;
         auto elapsedTime = chrono::duration_cast<std::chrono::seconds>(timeEnd - timeStart).count();
         std::cout << "Elapsed Time: " << elapsedTime << " seconds" << std::endl;
 
+        // RT borrows Network Link pointers; destroy it while SC is still alive.
+        // Python/SWIG getRouter() returns a borrowed pointer, not an owner.
+        delete RT;
+        RT = nullptr;
+
+        // VisClient borrows SC and network objects: drain/join callbacks first.
+        if (VC != nullptr) {
+            if (SC != nullptr) VC->updateProgress(SC->getProgress());
+            VC->stop();
+            delete VC;
+            VC = nullptr;
+        }
+
 //        SC->stop();
         delete SC;
         SC = nullptr;
-
-
-        if (VC != nullptr) {
-//            VC->stop();
-            delete VC;
-            VC = nullptr;
-
+        if (perf.enabled) {
+            const double cleanup = SALT::performance::Metrics::elapsed(
+                cleanupStart, SALT::performance::Metrics::Clock::now());
+            perf.finish(cleanup);
         }
+    }
+
+    void Simulation::beginPerformanceLoop() {
+        SALT::performance::metrics().beginLoop(true);
+    }
+
+    void Simulation::endPerformanceLoop() {
+        SALT::performance::metrics().endLoop();
     }
 
     int
@@ -360,8 +433,12 @@ namespace libsalt {
     }
 
     bool Simulation::setConfigForRouting() {
+        SALT::performance::Scope timer(SALT::performance::ROUTER_CONFIG);
         cout<<"--- Set Configuration for Router ---"<<endl;
         cout<<"--- Scenario File: "<<scenarioFile<<endl;
+        if (RT != nullptr) {
+            throw std::runtime_error("Router already configured; close before reconfiguring.");
+        }
         RT = new SALT::Router();
         string global_path = "";
         vector<std::string> row = RT->split(scenarioFile, ' ');

@@ -39,6 +39,10 @@ namespace libsalt {
         /// @brief advances by one step (or up to the given timestep)
         static void step(const int timestep = 0);
 
+        // Optional explicit driver boundaries; no effect with SALT_PERFORMANCE != 1.
+        static void beginPerformanceLoop();
+        static void endPerformanceLoop();
+
         static int getCurrentStep();
         static int getBeginStep();
         static int getEndStep();

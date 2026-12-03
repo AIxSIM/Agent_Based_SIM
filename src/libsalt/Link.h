@@ -30,6 +30,10 @@ namespace libsalt {
         static LibsaltLink getLink(const std::string& linkID);
         static std::vector<LibsaltLane> getLaneList(const std::string& linkID);
 
+        // Read-only last completed C3 interval; never calculates or flushes.
+        static LibsaltLinkTrafficStats getTrafficStats(const std::string& linkID);
+        static LibsaltLinkTrafficStatsWindow getAllTrafficStats();
+
         static int getLength(const std::string& linkID);
         static int getNumLane(const std::string& linkID);
         static int getNumSection(const std::string& linkID);

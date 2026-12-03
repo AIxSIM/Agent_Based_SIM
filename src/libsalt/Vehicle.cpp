@@ -68,6 +68,13 @@ namespace libsalt {
         return INVALID_INT_VALUE;
     }
 
+    bool
+    Vehicle::setDepartureTime(const std::string& vehicleID, int departureTime) {
+        return Simulation::getVehicleManager()->setStandByVehicleDepartureTime(
+                vehicleID, static_cast<SALT::SALTTime>(departureTime),
+                static_cast<SALT::SALTTime>(Simulation::getCurrentStep()));
+    }
+
     int
     Vehicle::getCellIndex(const std::string& vehicleID) {
         SALT::VehicleInterface* vehicle = getVehicle(vehicleID);
@@ -175,10 +182,8 @@ namespace libsalt {
     std::string
     Vehicle::getNextValidLinkID(const std::string& vehicleID) {
         SALT::VehicleInterface* vehicle = getVehicle(vehicleID);
-        if (vehicle != nullptr) {
-            return vehicle->getNextValidLink()->getID();
-        }
-        return nullptr;
+        auto next = vehicle == nullptr ? nullptr : vehicle->getNextValidLink();
+        return next == nullptr ? std::string() : next->getID();
     }
 
     LibsaltLink

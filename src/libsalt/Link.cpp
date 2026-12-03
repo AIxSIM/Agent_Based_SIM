@@ -3,6 +3,7 @@
 /****************************************************************************/
 
 #include <algorithm>
+#include <utils/CoreTrafficState.h>
 #include <json/json.h>
 #include <Object/NetworkManager.h>
 #include <utils/ParserSALT.h>
@@ -14,6 +15,43 @@
 
 namespace libsalt {
 
+
+    namespace {
+        struct TrafficRead {
+            std::string status,collector;
+            std::shared_ptr<const SALT::corestate::CompletedWindow> snapshot;
+        };
+        TrafficRead readTrafficWindow() {
+            TrafficRead r;
+            if (Simulation::getSimulationController()==nullptr) {r.status="NOT_LOADED";r.collector="NOT_LOADED";return r;}
+            auto c=SALT::corestate::storage().get();
+            if (!c) {r.status="COLLECTOR_DISABLED";r.collector="DISABLED";return r;}
+            if (!c->valid) {r.status="COLLECTOR_ERROR";r.collector="ERROR";return r;}
+            r.collector=c->finished?"STOPPED":"ACTIVE";
+            r.snapshot=c->completedWindow();r.status=r.snapshot?"AVAILABLE":"NO_COMPLETED_WINDOW";return r;
+        }
+        LibsaltLinkTrafficStats trafficRow(const TrafficRead& r,const std::string& id) {
+            LibsaltLinkTrafficStats out;out.linkID=id;out.status=r.status;out.collectorStatus=r.collector;
+            if (!r.snapshot)return out;
+            const auto found=r.snapshot->links.find(id);
+            if(found==r.snapshot->links.end())throw std::runtime_error("Link absent from completed C3 snapshot: "+id);
+            const auto& x=found->second;out.windowStart=r.snapshot->start;out.windowEndExclusive=r.snapshot->end;out.nominalWindowStart=r.snapshot->nominal;out.samples=r.snapshot->samples;
+            out.coverage=x.coverage;out.hasValues=x.hasValues;out.meanResidentAvailable=x.meanResidentAvailable;
+            if(x.hasValues){out.linkInflow=x.in;out.linkOutflow=x.out;out.departures=x.depart;out.transferIn=x.transferIn;out.transferOut=x.transferOut;out.terminalArrivals=x.arrive;out.virtualIn=x.virtualIn;out.virtualOut=x.virtualOut;out.residentStart=x.opening;out.residentEnd=x.resident;out.runningQEnd=x.running;out.waitingQEnd=x.waiting;out.receivingQEnd=x.receiving;out.pendingQEnd=x.pending;if(x.meanResidentAvailable)out.meanResident=x.meanResident;}
+            return out;
+        }
+    }
+    LibsaltLinkTrafficStats Link::getTrafficStats(const std::string& linkID) {
+        auto r=readTrafficWindow();
+        if(Simulation::getSimulationController()!=nullptr && Simulation::getNetworkManager()!=nullptr && Simulation::getNetworkManager()->findLinkByID(linkID)==nullptr)
+            throw std::runtime_error("Unknown Link: "+linkID);
+        return trafficRow(r,linkID);
+    }
+    LibsaltLinkTrafficStatsWindow Link::getAllTrafficStats() {
+        const auto r=readTrafficWindow();LibsaltLinkTrafficStatsWindow out;out.status=r.status;out.collectorStatus=r.collector;
+        if(r.snapshot){out.windowStart=r.snapshot->start;out.windowEndExclusive=r.snapshot->end;out.nominalWindowStart=r.snapshot->nominal;out.samples=r.snapshot->samples;out.coverage=r.snapshot->coverage;out.links.reserve(r.snapshot->links.size());for(const auto& x:r.snapshot->links)out.links.push_back(trafficRow(r,x.first));}
+        return out;
+    }
 
     SALT::EventState Link::_match_es_to_salt_es(LibsaltEventState es) {
         if (es == LibsaltEventState::PASS) {
