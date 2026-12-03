@@ -23,6 +23,10 @@
 
 using namespace std;
 
+
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+namespace SALT { namespace tier1 { struct Access; } }
+#endif
 namespace SALT{
 
 typedef int SALTTime;
@@ -132,6 +136,10 @@ enum class SpreadType {
 };
 class RandomGenerator
 {
+#ifdef ABTS_RUNNINGQ_TIER1_TESTS
+    friend struct SALT::tier1::Access;
+#endif
+
 public:
 	//RandomGenerator() : m_mt((std::random_device())()){};
 	RandomGenerator();

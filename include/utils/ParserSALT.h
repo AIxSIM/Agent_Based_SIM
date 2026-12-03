@@ -53,6 +53,9 @@ private:
     VehicleInterface* nextVeh = nullptr;
     int numLoaded = 0;
     ifstream fRoute;
+    std::string dynamicRouteFile;
+    bool dynamicRouteFailed = false;
+    bool dynamicRouteExhausted = false;
 };
 }
 #endif /* SRC_UTILS_PARSERSALT_H_ */
